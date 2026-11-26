@@ -1,6 +1,6 @@
 ---
 name: Ноутбуки Jupyter (DataLabs)
-description: Анализ данных и отчёты в ноутбуках Jupyter — pulse datalabs exec (живое ядро Python), save, run, read, export, report по расписанию
+description: Анализ данных и отчёты в ноутбуках Jupyter — pulse datalabs exec (живое ядро Python), save, run, read, export, report по расписанию; гостевой вход в Jupyter по логину и паролю (guest create, list, revoke)
 ---
 
 # Ноутбуки Jupyter (DataLabs)
@@ -63,6 +63,22 @@ pulse jobs create --name "Отчёт по продажам" --cron "0 9 * * 1" -
 ```
 
 Сначала проверь шаблон руками (`pulse datalabs report --path … --notify false`), потом ставь задание.
+
+## Гостевой вход
+
+Только по просьбе владельца: человеку без Пульса — Jupyter на одну папку по логину и паролю.
+
+```bash
+pulse datalabs guest create --login ivan --root "учёба/нир" --days 7 --note "кто и зачем"
+pulse datalabs guest list
+pulse datalabs guest revoke --login ivan
+```
+
+- Папку и срок выбирает владелец; `--root /` — все «Файлы». Прежде чем выдать, предупреди: гость выполняет код,
+  папка ограничивает файлы в Jupyter, но код ядра технически может прочитать все «Файлы».
+- Пароль из ответа — владельцу один раз (вместе с `url`); не пиши его в заметки, файлы и сигналы. Забыли —
+  `--reset true`.
+- Работа закончена или срок не нужен — `guest revoke`: сессии и ядра гостя отключаются сразу.
 
 ## Правила
 

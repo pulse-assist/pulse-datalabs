@@ -41,23 +41,38 @@ def kernel_env(root_dir: Path) -> dict[str, str]:
 
 
 KERNEL_NICE = 10
+GUEST_NICE = 15
+GUEST_THREADS = 2
 
 
-def write_kernelspec(data_dir: Path) -> Path:
+def guest_limits(memory_mb: int) -> tuple[list[str], dict[str, str]]:
+    """Ядра гостя: ниже приоритет, чем у ядер владельца, 2 потока BLAS и предел памяти на ядро (RLIMIT_DATA —
+    учитывает и зарезервированное: numpy с OpenBLAS забирает ~300 МБ сверх данных); 0 — без предела."""
+    prefix = ["prlimit", f"--data={memory_mb * 1024 * 1024}"] if memory_mb > 0 else []
+    threads = str(GUEST_THREADS)
+    env = {name: threads for name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS",
+                                      "NUMEXPR_MAX_THREADS")}
+    return prefix, env
+
+
+def write_kernelspec(data_dir: Path, prefix: list[str] | None = None, env: dict[str, str] | None = None,
+                     nice: int = KERNEL_NICE) -> Path:
     """Ядро python3 с пониженным приоритетом (nice): расчёт ноутбука занимает весь CPU контейнера, а сервер
     плагина и Jupyter должны отвечать — иначе Пульс сочтёт плагин зависшим. Спецификация лежит в JUPYTER_DATA_DIR
-    (раньше системной) — её берут и Jupyter, и papermill."""
+    (раньше системной) — её берут и Jupyter, и papermill. prefix и env — пределы ядер гостя (guest_limits)."""
     target = data_dir / "kernels" / "python3"
     target.mkdir(parents=True, exist_ok=True)
-    spec = {"argv": ["nice", "-n", str(KERNEL_NICE), sys.executable, "-m", "ipykernel_launcher",
+    spec = {"argv": [*(prefix or []), "nice", "-n", str(nice), sys.executable, "-m", "ipykernel_launcher",
                      "-f", "{connection_file}"],
             "display_name": "Python 3 (ipykernel)", "language": "python", "metadata": {"debugger": True}}
+    if env:
+        spec["env"] = env
     (target / "kernel.json").write_text(json.dumps(spec, ensure_ascii=False, indent=1), encoding="utf-8")
     return target
 
 
 def server_config(*, base_url: str, root_dir: Path, port: int, token: str, data_dir: Path,
-                  idle_minutes: int) -> str:
+                  idle_minutes: int, guest: bool = False) -> str:
     """jupyter_server_config.py: значения — литералы Python (repr)."""
     values = {
         "ServerApp.ip": "127.0.0.1",
@@ -72,7 +87,8 @@ def server_config(*, base_url: str, root_dir: Path, port: int, token: str, data_
         "ServerApp.allow_origin": "*",
         "ServerApp.allow_remote_access": True,
         "ServerApp.trust_xheaders": False,
-        "ServerApp.terminals_enabled": True,
+        # гостю — без терминала и без установки расширений из интерфейса
+        "ServerApp.terminals_enabled": not guest,
         "IdentityProvider.token": token,
         "ContentsManager.checkpoints_class": "datalabs_plugin.checkpoints.DataCheckpoints",
         "DataCheckpoints.root": str(data_dir / "checkpoints"),
@@ -84,17 +100,24 @@ def server_config(*, base_url: str, root_dir: Path, port: int, token: str, data_
         "LabApp.check_for_updates_class": "jupyterlab.NeverCheckForUpdate",
         "LabApp.news_url": None,
     }
+    if guest:
+        values["LabApp.extension_manager"] = "readonly"
     lines = ["# создаётся плагином DataLabs при каждом запуске — не правьте", "c = get_config()  # noqa"]
     lines += [f"c.{key} = {value!r}" for key, value in values.items()]
     return "\n".join(lines) + "\n"
 
 
 class Jupyter:
-    def __init__(self, *, base_url: str, root_dir: Path, data_dir: Path, idle_minutes: int = 60):
+    def __init__(self, *, base_url: str, root_dir: Path, data_dir: Path, idle_minutes: int = 60,
+                 guest_memory_mb: int | None = None):
         self.base_url = "/" + base_url.strip("/") + "/"
         self.root_dir = root_dir
         self.data_dir = data_dir / "jupyter"
         self.idle_minutes = idle_minutes
+        # сервер гостя (guest_memory_mb не None): свои ядра с пределами, свой JUPYTER_DATA_DIR (там и секрет
+        # доверенных ноутбуков — доверие гостя не переходит владельцу), без терминала
+        self.guest = guest_memory_mb is not None
+        self.guest_memory_mb = guest_memory_mb or 0
         self.port = free_port()
         self.token = secrets.token_urlsafe(32)
         self.proc: subprocess.Popen | None = None
@@ -125,6 +148,7 @@ class Jupyter:
             "JUPYTERLAB_SETTINGS_DIR": str(data / "lab" / "user-settings"),
             "JUPYTERLAB_WORKSPACES_DIR": str(data / "lab" / "workspaces"),
             "IPYTHONDIR": str(data / "ipython"),
+            **({"JUPYTER_DATA_DIR": str(data / "data")} if self.guest else {}),
             # рабочая папка Jupyter — «Файлы»: класс контрольных точек ищется по пути кода плагина
             "PYTHONPATH": os.pathsep.join(filter(None, [str(Path(__file__).resolve().parent.parent),
                                                        os.environ.get("PYTHONPATH", "")])),
@@ -136,11 +160,15 @@ class Jupyter:
             if self.alive():
                 return
             (self.data_dir / "config").mkdir(parents=True, exist_ok=True)
-            write_kernelspec(Path(os.environ.get("JUPYTER_DATA_DIR") or self.data_dir / "data"))
+            if self.guest:
+                prefix, kernel_env_ = guest_limits(self.guest_memory_mb)
+                write_kernelspec(self.data_dir / "data", prefix, kernel_env_, GUEST_NICE)
+            else:
+                write_kernelspec(Path(os.environ.get("JUPYTER_DATA_DIR") or self.data_dir / "data"))
             config = self.data_dir / "config" / "jupyter_server_config.py"
             config.write_text(server_config(base_url=self.base_url, root_dir=self.root_dir, port=self.port,
                                             token=self.token, data_dir=self.data_dir,
-                                            idle_minutes=self.idle_minutes), encoding="utf-8")
+                                            idle_minutes=self.idle_minutes, guest=self.guest), encoding="utf-8")
             config.chmod(0o600)
             log_file = open(self.data_dir / "jupyter.log", "ab")  # noqa: SIM115 — живёт вместе с процессом
             self.proc = subprocess.Popen(

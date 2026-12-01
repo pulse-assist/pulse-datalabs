@@ -4,10 +4,13 @@
 дойти до прокси Jupyter: Host и Origin), `app.py` (прокси HTTP и WebSocket /jupyter/…, страницы /lab, /open, /view,
 команды), `kernels.py` (живые ядра агентов через API Jupyter, история ячеек, save), `notebooks.py` (read, run —
 papermill, export — nbconvert, report), `nbtext.py` (ноутбук и вывод текстом), `paths.py` (дерево «Файлов»),
-`checkpoints.py`; тесты — `backend/tests` (без Jupyter; живой Jupyter — образ и docker run).
+`checkpoints.py`, `guests.py` (гостевой вход: хеши паролей, сессии, срок, отзыв; гостевые серверы Jupyter и
+прокси /guest/… — в `app.py`); тесты — `backend/tests` (без Jupyter; живой Jupyter — образ и docker run).
 
 Правила этого плагина:
 - Токен Jupyter не уходит в браузер и в окружение ядер; прокси пускает только Пульс (guard.py) — не ослабляй.
+- /guest/ — единственный публичный путь (embed.public_paths): всё под ним, кроме страницы входа, — только по
+  живой сессии гостя; гостевой сервер Jupyter — без терминала, корень — папка гостя. Пароли — только хешами.
 - Код ноутбука — чужой код: контейнер в сети isolated, секреты плагина в окружение ядер не передаются.
 - `save` не перезаписывает файл без --overwrite; `run` пишет вывод в сам ноутбук (это его выполнение); отчёт —
   всегда копия, шаблон не меняется.

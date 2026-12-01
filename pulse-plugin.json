@@ -1,9 +1,9 @@
 {
   "id": "datalabs",
   "name": "DataLabs",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "pulse": ">=1.11",
-  "description": "Ноутбуки Jupyter: .ipynb в «Файлах» открывается в Jupyter, JupyterLab — в меню; агенты считают в живом ядре Python, запускают ноутбуки, собирают отчёты по расписанию и выгружают их в HTML и PDF",
+  "description": "Ноутбуки Jupyter: .ipynb в «Файлах» открывается в Jupyter, JupyterLab — в меню; агенты считают в живом ядре Python, запускают ноутбуки, собирают отчёты по расписанию и выгружают их в HTML и PDF; гостевой вход в Jupyter по логину и паролю",
   "permissions": [
     "embed",
     "files:open",
@@ -51,6 +51,9 @@
       "app": "/lab"
     }
   ],
+  "embed": {
+    "public_paths": ["/guest/"]
+  },
   "settings": {
     "kernel_idle_minutes": {
       "type": "integer",
@@ -63,6 +66,12 @@
       "title": "Предел запуска ноутбука агентом, мин",
       "default": 30,
       "description": "pulse datalabs run и report: дольше — запуск прерывается с ошибкой"
+    },
+    "guest_memory_mb": {
+      "type": "integer",
+      "title": "Память ядра гостя, МБ",
+      "default": 1024,
+      "description": "Предел на одно ядро гостевого входа (numpy и pandas сами занимают около 300 МБ); 0 — без предела. Все ядра вместе — не больше памяти контейнера"
     }
   },
   "skills": [

@@ -380,8 +380,11 @@ button{{margin-top:18px;width:100%;padding:9px;border:0;border-radius:6px;backgr
 <label for="login">Логин</label><input id="login" name="login" autocomplete="username" required value="{html.escape(login)}">
 <label for="password">Пароль</label><input id="password" name="password" type="password" autocomplete="current-password" required>
 <button type="submit">Войти</button>{note}</form></body></html>"""
+    # same-origin, а не no-referrer: при no-referrer браузер шлёт форму входа с «Origin: null», и защита прокси
+    # (guard.allowed) её отклоняет — «Запрос не от Пульса». Ключа сессии в адресе этой страницы нет, а чужим сайтам
+    # same-origin адрес всё равно не отдаёт.
     return HTMLResponse(page, status_code=status, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex",
-                                                           "Referrer-Policy": "no-referrer"})
+                                                           "Referrer-Policy": "same-origin"})
 
 
 @app.get("/guest/")

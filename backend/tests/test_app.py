@@ -156,3 +156,16 @@ def test_open_file_redirects_to_notebook(client, monkeypatch):
         in page
     view = client.get("/open", params={"ticket": "t1", "mode": "view"}).text
     assert "view?ticket=t1" in view
+
+
+def test_guest_login_page_keeps_origin(client):
+    """Форма входа гостя: при no-referrer браузер шлёт «Origin: null», и защита отвечала «Запрос не от Пульса»."""
+    page = client.get("/guest/")
+    assert page.status_code == 200
+    assert page.headers["referrer-policy"] == "same-origin"
+    site = {"Origin": "https://pulse.example", "X-Forwarded-Host": "pulse.example"}
+    form = {"Content-Type": "application/x-www-form-urlencoded"}
+    wrong = client.post("/guest/login", content="login=nobody&password=x", headers={**site, **form})
+    assert wrong.status_code == 401 and "Гостевой вход" in wrong.text
+    assert client.post("/guest/login", content="login=nobody&password=x",
+                       headers={"Origin": "null", **form}).status_code == 403
